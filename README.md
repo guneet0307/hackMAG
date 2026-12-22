@@ -1,0 +1,2 @@
+# hackMAG
+Our first Hackathon
