@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.encoders import jsonable_encoder
 
 from chat_parser import parse_chat_text, mask_phone_numbers
@@ -73,7 +74,15 @@ app = FastAPI(
     ),
     version="1.0.0",
 )
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 def _decode_chat_bytes(raw_bytes: bytes) -> str:
     """Decode uploaded file bytes using UTF-8-SIG (with BOM) or standard UTF-8.
