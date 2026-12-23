@@ -28,6 +28,8 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.encoders import jsonable_encoder
 
 from chat_parser import parse_chat_text, mask_phone_numbers
+from telegram_parser import parse_telegram_json
+from telegram_html_parser import parse_telegram_html
 from link_checker import TRUSTED_DOMAINS, _parse_url_parts, extract_urls
 from risk_scoring import run_full_assessment
 
@@ -88,7 +90,18 @@ def _decode_chat_bytes(raw_bytes: bytes) -> str:
             detail="Uploaded file could not be decoded as UTF-8 or UTF-8-SIG text.",
         ) from exc
 
+def _decode_telegram_html_bytes(raw_bytes: bytes) -> str:
+    """Decode Telegram HTML exports using UTF-8 or UTF-16."""
+    for encoding in ("utf-8-sig", "utf-16"):
+        try:
+            return raw_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
 
+    raise HTTPException(
+        status_code=400,
+        detail="Telegram HTML export could not be decoded as UTF-8 or UTF-16.",
+    )
 def _validate_upload_metadata(upload: UploadFile) -> str:
     """Validate that the uploaded file looks like a `.txt` WhatsApp export.
 
@@ -191,92 +204,114 @@ def health_check() -> dict[str, str]:
     return {"status": "healthy"}
 
 
+
 @app.post("/analyze")
 async def analyze_chat(file: UploadFile = File(...)) -> dict[str, Any]:
-    """Analyze an uploaded WhatsApp `.txt` export and return a structured JSON report.
-
-    The uploaded file is read entirely in memory, parsed by `chat_parser.py`,
-    and assessed by `risk_scoring.run_full_assessment()`. Nothing is stored
-    permanently on disk or sent to any external service.
-    """
+    """Analyze WhatsApp TXT or Telegram JSON/HTML exports."""
     try:
-        # Step 1: Validate filename and file type.
-        safe_filename = _validate_upload_metadata(file)
+        # 1. Validate filename and supported format.
+        safe_filename = Path(file.filename or "").name
+        extension = Path(safe_filename).suffix.lower()
 
-        # Step 2: Read file bytes in memory (up to MAX_FILE_SIZE_BYTES + 1 to detect oversize).
+        supported_formats = {
+            ".txt": "whatsapp",
+            ".json": "telegram_json",
+            ".html": "telegram_html",
+            ".htm": "telegram_html",
+        }
+
+        if not safe_filename or extension not in supported_formats:
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported file. Upload WhatsApp .txt or Telegram .json/.html.",
+            )
+
+        platform_format = supported_formats[extension]
+
+        # 2. Read upload into memory.
         raw_bytes = await file.read(MAX_FILE_SIZE_BYTES + 1)
+
         if len(raw_bytes) > MAX_FILE_SIZE_BYTES:
             raise HTTPException(
                 status_code=413,
-                detail=(
-                    f"Uploaded file is too large. Maximum allowed size is "
-                    f"{MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB."
-                ),
+                detail="Uploaded file exceeds the 10 MB size limit.",
             )
 
         if not raw_bytes or not raw_bytes.strip():
             raise HTTPException(
                 status_code=400,
-                detail="Uploaded file is empty. Please upload a non-empty WhatsApp `.txt` export.",
+                detail="Uploaded file is empty.",
             )
 
-        # Step 3: Decode UTF-8 / UTF-8-SIG text safely.
-        chat_text = _decode_chat_bytes(raw_bytes)
-        if not chat_text.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file contains no text content.",
+        # 3. Parse according to file format.
+        if platform_format == "whatsapp":
+            chat_text = _decode_chat_bytes(raw_bytes)
+
+            parsed_messages, parse_stats = parse_chat_text(
+                chat_text,
+                mask_senders=True,
+                return_stats=True,
             )
 
-        # Step 4: Parse the WhatsApp chat using the existing chat_parser module.
-        # Phone numbers remain masked by default (`mask_senders=True`).
-        parsed_messages, parse_stats = parse_chat_text(
-            chat_text,
-            mask_senders=True,
-            return_stats=True,
-        )
+        elif platform_format == "telegram_json":
+            parsed_messages, parse_stats = parse_telegram_json(
+                raw_bytes,
+                mask_senders=True,
+                return_stats=True,
+            )
 
-        # Reject malformed exports that produced zero valid user messages.
+        else:
+            html_content = _decode_telegram_html_bytes(raw_bytes)
+
+            parsed_messages, parse_stats = parse_telegram_html(
+                html_content,
+                mask_senders=True,
+                return_stats=True,
+            )
+
+        # 4. Reject exports without usable messages.
         if not parsed_messages:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "No valid WhatsApp messages could be extracted from the uploaded file. "
-                    "Please check that the file is a valid WhatsApp chat export."
-                ),
+                detail="No valid messages could be extracted from this export.",
             )
 
-        # Step 5: Run the existing full risk assessment pipeline across all modules.
+        # 5. Run the existing risk assessment pipeline.
         report = run_full_assessment(parsed_messages)
-        # Attach basic metadata and parser counts without altering any report values.
-        response_payload: dict[str, Any] = {
+
+        # 6. Return report and parser metadata.
+        response_payload = {
             "filename": safe_filename,
+            "platform": (
+                "WhatsApp" if platform_format == "whatsapp" else "Telegram"
+            ),
+            "format": platform_format,
             "parse_summary": asdict(parse_stats),
             **report,
         }
 
-        # Convert Python datetime objects inside nested evidence into ISO-8601 strings.
         return jsonable_encoder(response_payload)
 
     except HTTPException:
-        # Re-raise expected client/validation errors unchanged.
         raise
-    except (ValueError, TypeError) as exc:
+
+    except (ValueError, TypeError, UnicodeDecodeError) as exc:
         logger.warning("Chat analysis failed due to invalid input: %s", exc)
         raise HTTPException(
             status_code=400,
             detail=f"Could not analyze chat export: {exc}",
         ) from exc
+
     except Exception as exc:
-        # Never expose raw internal tracebacks or chat contents to clients.
         logger.exception("Unexpected error during chat analysis.")
         raise HTTPException(
             status_code=500,
             detail="An unexpected server error occurred while analyzing the chat file.",
         ) from exc
+
     finally:
-        # Always close the temporary upload buffer promptly.
         await file.close()
+
 @app.post("/compare")
 async def compare_chats(
     file_a: UploadFile = File(...),

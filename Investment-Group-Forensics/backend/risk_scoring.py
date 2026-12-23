@@ -743,7 +743,7 @@ def run_full_assessment(
     from burst_detection import detect_bursts
     from claim_checker import check_claims
     from link_checker import check_links
-    from similarity import find_similar_messages
+    from similarity_detector import find_similar_messages
 
     messages = _normalize_messages(parsed_messages)
 
