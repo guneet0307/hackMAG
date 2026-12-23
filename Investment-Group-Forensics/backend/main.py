@@ -248,7 +248,6 @@ async def analyze_chat(file: UploadFile = File(...)) -> dict[str, Any]:
 
         # Step 5: Run the existing full risk assessment pipeline across all modules.
         report = run_full_assessment(parsed_messages)
-
         # Attach basic metadata and parser counts without altering any report values.
         response_payload: dict[str, Any] = {
             "filename": safe_filename,
