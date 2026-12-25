@@ -17,6 +17,7 @@ The project aims to help users understand how artificial credibility and manufac
 - **Burst Detection:** Detects unusual patterns of concentrated messaging activity.
 - **Risk Scoring:** Combines analytical signals to assess suspicious activity.
 - **FastAPI Backend:** Integrates the analysis modules through an API.
+- **Pasted Text Analysis:** Analyzes copied WhatsApp, Telegram, SMS, or promotion text through `POST /analyze-text`.
 
 ## Technology Stack
 
@@ -69,6 +70,34 @@ python -m uvicorn main:app --reload
 ```text
 http://127.0.0.1:8000/docs
 ```
+
+### Analyze a public webpage URL
+
+Send JSON to `POST /analyze-url`:
+
+```json
+{"url": "https://example.com"}
+```
+
+The endpoint validates HTTP(S) URLs, blocks private/internal destinations and
+unsafe redirects, and extracts bounded HTML evidence. Results are indicators
+for review, not proof of fraud.
+
+### Analyze pasted text
+
+Send JSON without uploading a chat file:
+
+```json
+POST /analyze-text
+{
+  "text": "Guaranteed 30% weekly returns. Limited slots; invest immediately."
+}
+```
+
+The response includes the core `/analyze` risk fields, extracted URLs, UPI IDs,
+amounts and percentages, flagged messages, and detection reasons. Sender and
+timestamp fields are optional; unavailable burst/similarity evidence is marked
+in `missing_categories` rather than inferred.
 
 ## Current Development Status
 

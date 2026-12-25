@@ -1,0 +1,70 @@
+{
+  "algorithm": "one_vs_rest_logistic_regression",
+  "features": "l2_normalized_tfidf_word_unigrams_and_bigrams",
+  "annotations_file": "C:\\Users\\acer\\OneDrive\\Desktop\\hackMAG-main (2)\\hackMAG-main\\Investment-Group-Forensics\\data\\processed\\message_classifier_annotations.csv",
+  "approved_in_scope_examples": 54,
+  "out_of_scope_examples_excluded": 150,
+  "sentinel_examples_for_evaluation": 50,
+  "supplemental_approved_examples_for_training": 4,
+  "training_examples_for_evaluation": 44,
+  "held_out_examples": 10,
+  "test_fraction": 0.2,
+  "random_seed": 42,
+  "labels": [
+    "Investment promotion",
+    "Guaranteed-return claim",
+    "Urgency/pressure",
+    "Suspicious social proof",
+    "Normal conversation"
+  ],
+  "positive_examples_per_label": {
+    "Investment promotion": 13,
+    "Guaranteed-return claim": 9,
+    "Urgency/pressure": 6,
+    "Suspicious social proof": 8,
+    "Normal conversation": 41
+  },
+  "evaluation": {
+    "exact_match_accuracy": 0.9,
+    "macro_f1": 0.7333,
+    "micro_precision": 1.0,
+    "micro_recall": 0.8667,
+    "micro_f1": 0.9286,
+    "per_label": {
+      "Investment promotion": {
+        "support": 2,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Guaranteed-return claim": {
+        "support": 2,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Urgency/pressure": {
+        "support": 1,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "Suspicious social proof": {
+        "support": 2,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667
+      },
+      "Normal conversation": {
+        "support": 8,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    }
+  },
+  "saved_model": "C:\\Users\\acer\\OneDrive\\Desktop\\hackMAG-main (2)\\hackMAG-main\\Investment-Group-Forensics\\backend\\models\\message_classifier.json",
+  "saved_model_training_examples": 54,
+  "status": "experimental",
+  "limitation": "The approved annotation set is small; holdout metrics are descriptive and are not a reliable estimate of deployment performance."
+}

@@ -15,26 +15,50 @@ Privacy & safety:
 """
 
 from __future__ import annotations
-
+import os
+import io
 
 from dataclasses import asdict
 import logging
 import re
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, Field
+import httpx
+from PIL import Image, UnidentifiedImageError
 
 from chat_parser import parse_chat_text, mask_phone_numbers
 from telegram_parser import parse_telegram_json
 from telegram_html_parser import parse_telegram_html
 from link_checker import TRUSTED_DOMAINS, _parse_url_parts, extract_urls
-from risk_scoring import run_full_assessment
+from risk_scoring import assess_risk, run_full_assessment
+from text_analyzer import analyze_pasted_text
+from claim_checker import check_claims
+from link_checker import check_links
+from similarity_detector import find_similar_messages
+from burst_detection import detect_bursts
+from url_analyzer import HTTPStatusError, URLAnalysisError, analyze_url
+from screenshot_analyzer import (
+    ScreenshotOCRError,
+    TesseractMissingError,
+    extract_screenshot_text,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class TextAnalysisRequest(BaseModel):
+    text: str = Field(..., description="Copied message text to analyze.")
+
+
+class URLAnalysisRequest(BaseModel):
+    url: str = Field(..., description="HTTP or HTTPS webpage URL to analyze.")
 
 # Maximum allowed upload size (10 MB) to protect server memory.
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
@@ -74,11 +98,20 @@ app = FastAPI(
     ),
     version="1.0.0",
 )
+# Configure frontend origins using a comma-separated environment variable.
+# Localhost is allowed by default for development.
+CORS_ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:5173",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-    ],
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -159,8 +192,46 @@ def _mask_upi_id(upi_id: str) -> str:
 async def _read_and_parse_comparison_file(
     upload: UploadFile,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Validate, read and parse one uploaded WhatsApp chat."""
-    filename = _validate_upload_metadata(upload)
+    """Validate, read and parse one WhatsApp or Telegram export."""
+
+    filename = Path(upload.filename or "").name
+    extension = Path(filename).suffix.lower()
+
+    supported_formats = {
+        ".txt": "whatsapp",
+        ".json": "telegram_json",
+        ".html": "telegram_html",
+        ".htm": "telegram_html",
+    }
+
+    if not filename or extension not in supported_formats:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Unsupported comparison file. Upload WhatsApp .txt "
+                "or Telegram .json/.html."
+            ),
+        )
+
+    content_type = (
+        (upload.content_type or "")
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
+
+    if content_type.startswith(_REJECTED_CONTENT_TYPE_PREFIXES) or (
+        content_type in {
+            "application/pdf",
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/gzip",
+        }
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported content type: {content_type}",
+        )
 
     raw_bytes = await upload.read(MAX_FILE_SIZE_BYTES + 1)
 
@@ -176,17 +247,34 @@ async def _read_and_parse_comparison_file(
             detail=f"File '{filename}' is empty.",
         )
 
-    chat_text = _decode_chat_bytes(raw_bytes)
+    platform_format = supported_formats[extension]
 
-    messages = parse_chat_text(
-        chat_text,
-        mask_senders=False,
-    )
+    if platform_format == "whatsapp":
+        chat_text = _decode_chat_bytes(raw_bytes)
+
+        messages = parse_chat_text(
+            chat_text,
+            mask_senders=False,
+        )
+
+    elif platform_format == "telegram_json":
+        messages = parse_telegram_json(
+            raw_bytes,
+            mask_senders=False,
+        )
+
+    else:
+        html_content = _decode_telegram_html_bytes(raw_bytes)
+
+        messages = parse_telegram_html(
+            html_content,
+            mask_senders=False,
+        )
 
     if not messages:
         raise HTTPException(
             status_code=400,
-            detail=f"No valid WhatsApp messages found in '{filename}'.",
+            detail=f"No valid messages found in '{filename}'.",
         )
 
     return filename, messages
@@ -202,6 +290,9 @@ def root() -> dict[str, Any]:
     "root": "GET /",
     "health": "GET /health",
     "analyze": "POST /analyze",
+        "analyze_text": "POST /analyze-text",
+        "analyze_url": "POST /analyze-url",
+        "analyze_screenshot": "POST /analyze-screenshot",
     "compare": "POST /compare",
 },
     }
@@ -211,6 +302,251 @@ def root() -> dict[str, Any]:
 def health_check() -> dict[str, str]:
     """Return the health status of the API."""
     return {"status": "healthy"}
+
+
+def _text_analysis_response(
+    raw_text: str,
+    assessment_confidence: float | None = None,
+) -> dict[str, Any]:
+    """Run the shared pasted-text detectors and unified risk assessment."""
+    analysis = analyze_pasted_text(raw_text)
+    messages = analysis["messages"]
+
+    claim_results = check_claims(messages)
+    link_results = check_links(messages)
+
+    usable_similarity = (
+        len(messages) >= 2
+        and sum(len(str(message.get("message", "")).split()) for message in messages) >= 10
+    )
+    similarity_results = (
+        find_similar_messages(messages, threshold=0.75, min_words=5)
+        if usable_similarity
+        else None
+    )
+
+    timestamped_messages = [
+        message for message in messages
+        if isinstance(message.get("timestamp"), datetime)
+    ]
+    burst_results = (
+        detect_bursts(messages)
+        if len(timestamped_messages) >= 3
+        else None
+    )
+
+    report = assess_risk(
+        parsed_messages=messages,
+        similarity_results=similarity_results,
+        burst_results=burst_results,
+        claim_results=claim_results,
+        link_results=link_results,
+        assessment_confidence=assessment_confidence,
+    )
+
+    suspicious_links = link_results.get("suspicious_links", [])
+    flagged_messages = []
+    for claim in claim_results:
+        flagged_messages.append({
+            "message": claim["message"],
+            "sender": claim.get("sender"),
+            "timestamp": claim.get("timestamp"),
+            "detection_types": claim.get("detected_claims", []),
+            "reasons": claim.get("reasons", []),
+        })
+
+    for link in suspicious_links:
+        url = str(link.get("original_url") or "")
+        source = next(
+            (
+                message for message in messages
+                if url and url in str(message.get("message", ""))
+            ),
+            None,
+        )
+        text = str(source.get("message", "")) if source else url
+        if text not in {item["message"] for item in flagged_messages}:
+            flagged_messages.append({
+                "message": text,
+                "sender": source.get("sender") if source else link.get("sender"),
+                "timestamp": source.get("timestamp") if source else link.get("timestamp"),
+                "detection_types": ["suspicious_link"],
+                "reasons": link.get("reasons", []),
+            })
+
+    return {
+        "input_type": "pasted_text",
+        "extracted_text": analysis["cleaned_text"],
+        "original_text": analysis["original_text"],
+        "total_messages": len(messages),
+        "overall_score": report["overall_score"],
+        "max_possible_score": report["max_possible_score"],
+        "risk_level": report["risk_level"],
+        "explanation": report["explanation"],
+        "categories": report["categories"],
+        "missing_categories": report["missing_categories"],
+        "top_suspicious_senders": report["top_suspicious_senders"],
+        "disclaimer": report["disclaimer"],
+        "extracted_urls": analysis["urls"],
+        "extracted_upi_ids": analysis["upi_ids"],
+        "extracted_amounts": analysis["amounts"],
+        "extracted_percentages": analysis["percentages"],
+        "extracted_bank_details": analysis["bank_details"],
+        "flagged_messages": flagged_messages,
+        "detection_reasons": {
+            str(claim["message"]): claim.get("reasons", [])
+            for claim in claim_results
+        },
+    }
+
+
+@app.post("/analyze-url")
+def analyze_url_endpoint(request: URLAnalysisRequest) -> dict[str, Any]:
+    """Safely fetch and analyze a public HTTP(S) webpage."""
+    try:
+        return jsonable_encoder(analyze_url(request.url))
+    except HTTPStatusError as exc:
+        if 500 <= exc.status_code <= 599:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if exc.status_code in {403, 404}:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except URLAnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=400, detail=f"Website request failed: {exc}") from exc
+    except Exception as exc:
+        logger.exception("Unexpected error during URL analysis.")
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected server error occurred while analyzing the URL.",
+        ) from exc
+
+
+
+@app.post("/analyze-text")
+def analyze_text(request: TextAnalysisRequest) -> dict[str, Any]:
+    """Analyze pasted text without requiring a chat export upload."""
+    try:
+        return jsonable_encoder(_text_analysis_response(request.text))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error during pasted-text analysis.")
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected server error occurred while analyzing text.",
+        ) from exc
+
+
+@app.post("/analyze-screenshot")
+async def analyze_screenshot(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Extract screenshot text locally and run the shared text analysis pipeline."""
+    filename = Path(file.filename or "").name
+    suffix = Path(filename).suffix.lower()
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    allowed_suffixes = {".jpg", ".jpeg", ".png"}
+    allowed_types = {"image/jpeg", "image/png"}
+
+    if not filename or suffix not in allowed_suffixes:
+        await file.close()
+        raise HTTPException(status_code=400, detail="Only JPG, JPEG and PNG screenshots are supported.")
+    if content_type not in allowed_types:
+        await file.close()
+        raise HTTPException(status_code=400, detail=f"Unsupported image content type '{content_type or '<none>'}'.")
+
+    try:
+        chunks = bytearray()
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            if len(chunks) + len(chunk) > MAX_FILE_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Screenshot exceeds the 10 MB size limit.",
+                )
+            chunks.extend(chunk)
+
+        if not chunks:
+            raise HTTPException(status_code=400, detail="Screenshot file is empty.")
+
+        try:
+            image = Image.open(io.BytesIO(bytes(chunks)))
+            image_format = (image.format or "").upper()
+            if image_format not in {"JPEG", "PNG"}:
+                raise HTTPException(status_code=400, detail="Invalid image format.")
+            image.load()
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="Uploaded file is not a readable JPG/JPEG or PNG image.") from exc
+
+        try:
+            ocr = extract_screenshot_text(image)
+        except TesseractMissingError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"{exc} Install Tesseract OCR for Windows and configure pytesseract.",
+            ) from exc
+        except ScreenshotOCRError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        extracted_text = ocr["text"]
+        meaningful_text = re.sub(r"[\W_]+", "", extracted_text or "", flags=re.UNICODE)
+        if len(meaningful_text) < 3:
+            return jsonable_encoder({
+                "filename": filename,
+                "extracted_text": extracted_text,
+                "ocr_confidence": ocr["confidence"],
+                "status": "no_meaningful_text",
+                "warnings": ["OCR extracted no meaningful text; risk analysis was not run."],
+            })
+
+        confidence = ocr["confidence"]
+        text_report = _text_analysis_response(
+            extracted_text,
+            assessment_confidence=(
+                confidence / 100.0 if confidence is not None else None
+            ),
+        )
+        uncertainty_warnings = []
+        if confidence is None:
+            uncertainty_warnings.append("OCR confidence is unavailable.")
+        elif confidence < 70.0:
+            uncertainty_warnings.append("OCR confidence is low; extracted text may be uncertain.")
+
+        return jsonable_encoder({
+            "filename": filename,
+            "extracted_text": extracted_text,
+            "ocr_confidence": confidence,
+            "ocr_word_confidence_count": ocr["word_confidence_count"],
+            "detected_claims": text_report["flagged_messages"],
+            "extracted_urls": text_report["extracted_urls"],
+            "extracted_upi_ids": text_report["extracted_upi_ids"],
+            "extracted_amounts": text_report["extracted_amounts"],
+            "extracted_percentages": text_report["extracted_percentages"],
+            "extracted_bank_details": text_report["extracted_bank_details"],
+            "unified_claim_category": text_report["categories"]["claims"],
+            "overall_risk_score": text_report["overall_score"],
+            "overall_risk_level": text_report["risk_level"],
+            "overall_assessment": {
+                "score": text_report["overall_score"],
+                "max_possible_score": text_report["max_possible_score"],
+                "risk_level": text_report["risk_level"],
+            },
+            "warnings": uncertainty_warnings + [
+                "OCR text is not a substitute for the original image; sender names and timestamps are not inferred.",
+                "No sender names or timestamps were inferred from OCR output.",
+            ],
+        })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected screenshot analysis error.")
+        raise HTTPException(status_code=500, detail="Unexpected screenshot analysis error.") from exc
+    finally:
+        await file.close()
 
 
 
@@ -326,7 +662,7 @@ async def compare_chats(
     file_a: UploadFile = File(...),
     file_b: UploadFile = File(...),
 ) -> dict[str, Any]:
-    """Compare two WhatsApp groups for shared identifiers and links."""
+    """Compare two WhatsApp or Telegram groups for shared identifiers and links."""
 
     uploads = (file_a, file_b)
 

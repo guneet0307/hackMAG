@@ -415,6 +415,7 @@ def _extract_media_metadata(entry: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+
 def _format_service_event_message(
     entry: dict[str, Any],
     actor_display: str,
@@ -423,82 +424,126 @@ def _format_service_event_message(
     mask_senders: bool,
 ) -> str:
     """Build a factual readable description for a Telegram service event."""
-    explicit_text = _extract_text_content(entry.get("text"), entry.get("text_entities")).strip()
+
+    explicit_text = _extract_text_content(
+        entry.get("text"),
+        entry.get("text_entities"),
+    ).strip()
+
     if explicit_text:
         return mask_phone_numbers(explicit_text) if mask_senders else explicit_text
 
     title = _safe_str(entry.get("title"))
+    inviter = _safe_str(entry.get("inviter"))
+    pinned_id = _safe_int(entry.get("message_id"))
+
+    raw_members = entry.get("members")
+    members: list[str] = []
+
     if title and mask_senders:
         title = mask_phone_numbers(title)
-        inviter = _safe_str(entry.get("inviter"))
-        pinned_id = _safe_int(entry.get("message_id"))
-        raw_members = entry.get("members")
-        members: list[str] = []
+
     if isinstance(raw_members, list):
-        for m in raw_members:
-            member_str = _safe_str(m)
+        for member in raw_members:
+            member_str = _safe_str(member)
             if member_str:
-                members.append(mask_phone_numbers(member_str) if mask_senders else member_str)
+                members.append(
+                    mask_phone_numbers(member_str) if mask_senders else member_str
+                )
 
     if inviter and mask_senders:
         inviter = mask_phone_numbers(inviter)
 
     if event == "create_group":
-        return f'{actor_display} created group "{title}"' if title else f"{actor_display} created group"
+        return (
+            f'{actor_display} created group "{title}"'
+            if title else f"{actor_display} created group"
+        )
+
     if event == "create_channel":
-        return f'{actor_display} created channel "{title}"' if title else f"{actor_display} created channel"
+        return (
+            f'{actor_display} created channel "{title}"'
+            if title else f"{actor_display} created channel"
+        )
+
     if event == "edit_group_title":
-        return f'{actor_display} changed group title to "{title}"' if title else f"{actor_display} changed group title"
+        return (
+            f'{actor_display} changed group title to "{title}"'
+            if title else f"{actor_display} changed group title"
+        )
+
     if event == "edit_group_photo":
         return f"{actor_display} changed group photo"
+
     if event == "delete_group_photo":
         return f"{actor_display} deleted group photo"
+
     if event == "invite_members":
-        if members:
-            return f"{actor_display} added {', '.join(members)}"
-        return f"{actor_display} added member(s)"
+        return (
+            f"{actor_display} added {', '.join(members)}"
+            if members else f"{actor_display} added member(s)"
+        )
+
     if event == "remove_members":
-        if members:
-            return f"{actor_display} removed {', '.join(members)}"
-        return f"{actor_display} removed member(s)"
+        return (
+            f"{actor_display} removed {', '.join(members)}"
+            if members else f"{actor_display} removed member(s)"
+        )
+
     if event == "join_group_by_link":
-        if inviter:
-            return f"{actor_display} joined via invite link from {inviter}"
-        return f"{actor_display} joined group via invite link"
+        return (
+            f"{actor_display} joined via invite link from {inviter}"
+            if inviter else f"{actor_display} joined group via invite link"
+        )
+
     if event == "join_group_by_request":
         return f"{actor_display} joined group by request"
+
     if event == "pin_message":
-        if pinned_id is not None:
-            return f"{actor_display} pinned message #{pinned_id}"
-        return f"{actor_display} pinned a message"
+        return (
+            f"{actor_display} pinned message #{pinned_id}"
+            if pinned_id is not None else f"{actor_display} pinned a message"
+        )
+
     if event == "migrate_from_group":
-        return f'{actor_display} migrated chat "{title}" from group' if title else f"{actor_display} migrated from group"
+        return (
+            f'{actor_display} migrated chat "{title}" from group'
+            if title else f"{actor_display} migrated from group"
+        )
+
     if event == "migrate_to_supergroup":
         return f"{actor_display} migrated chat to supergroup"
+
     if event == "set_messages_ttl":
         ttl = _safe_int(entry.get("period"))
-        if ttl is not None:
-            return f"{actor_display} set auto-delete timer to {ttl}s"
-        return f"{actor_display} updated auto-delete timer"
+        return (
+            f"{actor_display} set auto-delete timer to {ttl}s"
+            if ttl is not None else f"{actor_display} updated auto-delete timer"
+        )
+
     if event == "phone_call":
         return f"{actor_display} phone call event"
+
     if event == "group_call":
         return f"{actor_display} group call event"
 
     if event:
         readable_event = event.replace("_", " ")
         details: list[str] = []
+
         if title:
             details.append(f'"{title}"')
+
         if members:
             details.append(", ".join(members))
+
         if pinned_id is not None:
             details.append(f"message #{pinned_id}")
+
         suffix = f" ({'; '.join(details)})" if details else ""
         return f"{actor_display}: {readable_event}{suffix}"
 
     return f"{actor_display}: service event"
-
 
 def _read_text_with_fallback(
     file_path: Path, encodings: tuple[str, ...] = _DEFAULT_ENCODINGS

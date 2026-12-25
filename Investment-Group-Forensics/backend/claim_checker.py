@@ -48,6 +48,7 @@ CLAIM_RULES: tuple[ClaimRule, ...] = (
         reason="Promises guaranteed or assured investment returns, which regulated markets cannot guarantee.",
         patterns=_compile_patterns(
     r"\bguaranteed?\s+(?:(?:\+?\d+(?:\.\d+)?\s*%|\w+)\s+){0,2}(?:return|profit|payout|income|gain|roi)s?\b",
+    r"\b(?:we\s+)?guarantee\s+(?:(?:\+?\d+(?:\.\d+)?\s*%|\w+)\s+){0,3}(?:return|profit|payout|income|gain|roi)s?\b",
     r"\bassured\s+(?:(?:\+?\d+(?:\.\d+)?\s*%|\w+)\s+){0,2}(?:return|profit|payout|income|gain|roi)s?\b",
     r"\b(?:returns?|profits?|payouts?|income|gains?)\s+(?:is|are)\s+(?:fully\s+|100\s*%\s*)?(?:guaranteed|assured)\b",
     r"\b100\s*%\s*(?:guaranteed?|assured|sure\s*shot)\b",        ),
@@ -208,15 +209,32 @@ def _detect_unrealistic_return_timeframe(text: str) -> tuple[bool, list[str], st
     best_pct_match = max(percent_matches, key=lambda m: float(m.group("pct")))
     pct_value = float(best_pct_match.group("pct"))
 
-    # Check against timeframes ordered from shortest/most extreme to monthly.
-    for _tier, time_pattern, min_pct in _TIMEFRAME_PATTERNS:
-        time_match = time_pattern.search(text)
-        if time_match and pct_value >= min_pct:
+    # Choose the timeframe closest to the percentage, rather than always
+    # preferring the shortest regex tier. This distinguishes "30% weekly
+    # returns" from "30% returns today" and avoids "today" winning merely
+    # because it belongs to an earlier ordering tier.
+    candidates: list[tuple[int, str, float, str]] = []
+    for tier, time_pattern, min_pct in _TIMEFRAME_PATTERNS:
+        for time_match in time_pattern.finditer(text):
+            distance = abs(time_match.start() - best_pct_match.start())
+            candidates.append((distance, tier, min_pct, time_match.group(0).strip()))
+
+    if candidates:
+        _distance, tier, min_pct, time_phrase = min(
+            candidates,
+            key=lambda candidate: (candidate[0], 0 if candidate[1] == "ultra_short" else 1),
+        )
+        if pct_value >= min_pct:
             pct_phrase = best_pct_match.group(0).strip()
-            time_phrase = time_match.group(0).strip()
+            if tier == "ultra_short":
+                timeframe_description = "an ultra-short timeframe"
+            elif tier == "short":
+                timeframe_description = "a short or weekly timeframe"
+            else:
+                timeframe_description = "a monthly timeframe"
             reason = (
-                f"Promises an unusually high return ({pct_phrase}) within a short "
-                f"timeframe ('{time_phrase}')."
+                f"Promises an unusually high return ({pct_phrase}) over "
+                f"{timeframe_description} ('{time_phrase}')."
             )
             return True, [pct_phrase, time_phrase], reason
 
@@ -238,6 +256,45 @@ _WARNING_RE = re.compile(
     re.IGNORECASE,
 )
 
+_QUESTION_RE = re.compile(
+    r"^\s*(?:is|are|am|do|does|did|can|could|would|will|should|has|have|"
+    r"what|which|who|why|how)\b",
+    re.IGNORECASE,
+)
+_SKEPTICISM_RE = re.compile(
+    r"\b(?:scam|legit|legitimate|verify|verified|verify this|really|true|"
+    r"truth|skeptic|suspicious|beware|warning|fake|questionable)\b",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no)\s+(?:a\s+)?(?:risk[\s-]?free|guaranteed?|assured|safe)"
+    r"|(?:isn['’]?t|aren['’]?t|doesn['’]?t|won['’]?t)\s+(?:risk[\s-]?free|guaranteed?|assured|safe)",
+    re.IGNORECASE,
+)
+_QUOTED_CLAIM_RE = re.compile(r"[\"'“‘].+[\"'”’]")
+_QUOTED_ATTRIBUTION_RE = re.compile(
+    r"\b(?:claims?|claimed|says?|said|reported|rumor|rumour|alleged|allegedly|"
+    r"according\s+to|he|she|they|someone)\b",
+    re.IGNORECASE,
+)
+
+def _is_context_excluded(text: str) -> bool:
+    """Return whether text is question/warning/negation context rather than a promotion."""
+    if _NEGATION_RE.search(text) or _WARNING_RE.search(text):
+        return True
+    if _SKEPTICISM_RE.search(text):
+        return True
+
+    stripped = text.strip()
+    if "?" in stripped and (_QUESTION_RE.search(stripped) or stripped.endswith("?")):
+        return True
+    if _QUOTED_CLAIM_RE.search(text) and (
+        _QUOTED_ATTRIBUTION_RE.search(text)
+        or _SKEPTICISM_RE.search(text)
+    ):
+        return True
+    return False
+
 def analyze_message(record: dict[str, Any]) -> dict[str, Any] | None:
     """Inspect a single parsed chat message and return findings if suspicious.
 
@@ -249,6 +306,8 @@ def analyze_message(record: dict[str, Any]) -> dict[str, Any] | None:
 
     text = _WARNING_RE.sub(" ", raw_message).strip()
     if not text:
+        return None
+    if _is_context_excluded(text):
         return None
 
     detected_claims: list[str] = []
