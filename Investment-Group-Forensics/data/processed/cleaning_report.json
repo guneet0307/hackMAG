@@ -1,0 +1,35 @@
+{
+  "datasets": [
+    {
+      "input_file": "data\\raw\\sentinel_dataset_multiclass_clean.csv",
+      "output_file": "data\\processed\\sentinel_dataset_multiclass_cleaned.csv",
+      "rows_read": 14000,
+      "rows_written": 14000,
+      "blank_text_rows_removed": 0,
+      "invalid_label_rows_removed": 0,
+      "duplicate_rows_removed": 0,
+      "conflicting_duplicate_texts_removed": 0,
+      "label_counts": {
+        "0": 5600,
+        "1": 2905,
+        "2": 3080,
+        "3": 1875,
+        "4": 540
+      }
+    },
+    {
+      "input_file": "data\\raw\\hinglish_financial_scam.csv",
+      "output_file": "data\\processed\\hinglish_financial_scam_cleaned.csv",
+      "rows_read": 3787,
+      "rows_written": 3558,
+      "blank_text_rows_removed": 0,
+      "invalid_label_rows_removed": 0,
+      "duplicate_rows_removed": 229,
+      "conflicting_duplicate_texts_removed": 0,
+      "label_counts": {
+        "0": 2906,
+        "1": 652
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+
+# Node
+node_modules/
+
+# Generated files
+dist/
+build/
+*.log
+.DS_Store
+
+# Temporary files
+*.tmp
+*.bak
+
+# Private data and uploads
+uploads/
+raw_data/
+data_env/

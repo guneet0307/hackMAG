@@ -1,0 +1,105 @@
+{
+  "algorithm": "multinomial_naive_bayes",
+  "feature_types": [
+    "word_unigrams",
+    "word_bigrams"
+  ],
+  "dataset": "C:\\Users\\acer\\OneDrive\\Desktop\\hackMAG-main (2)\\hackMAG-main\\Investment-Group-Forensics\\data\\processed\\sentinel_dataset_multiclass_cleaned.csv",
+  "examples": 14000,
+  "training_examples_for_evaluation": 11200,
+  "held_out_examples": 2800,
+  "test_fraction": 0.2,
+  "random_seed": 42,
+  "classes": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4"
+  ],
+  "class_counts": {
+    "0": 5600,
+    "1": 2905,
+    "2": 3080,
+    "3": 1875,
+    "4": 540
+  },
+  "evaluation": {
+    "accuracy": 0.9754,
+    "macro_precision": 0.9735,
+    "macro_recall": 0.9773,
+    "macro_f1": 0.9747,
+    "per_class": {
+      "0": {
+        "support": 1120,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "1": {
+        "support": 581,
+        "precision": 0.9251,
+        "recall": 0.9776,
+        "f1": 0.9506
+      },
+      "2": {
+        "support": 616,
+        "precision": 1.0,
+        "recall": 0.9091,
+        "f1": 0.9524
+      },
+      "3": {
+        "support": 375,
+        "precision": 0.9422,
+        "recall": 1.0,
+        "f1": 0.9702
+      },
+      "4": {
+        "support": 108,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "confusion_matrix": {
+      "0": {
+        "0": 1120,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0
+      },
+      "1": {
+        "0": 0,
+        "1": 568,
+        "2": 0,
+        "3": 13,
+        "4": 0
+      },
+      "2": {
+        "0": 0,
+        "1": 46,
+        "2": 560,
+        "3": 10,
+        "4": 0
+      },
+      "3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 375,
+        "4": 0
+      },
+      "4": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 108
+      }
+    }
+  },
+  "saved_model": "C:\\Users\\acer\\OneDrive\\Desktop\\hackMAG-main (2)\\hackMAG-main\\Investment-Group-Forensics\\backend\\models\\sentinel_multinomial_nb.json",
+  "saved_model_training_examples": 14000,
+  "note": "Metrics are from a stratified random holdout. Labels retain their dataset IDs; class meanings were not provided."
+}
