@@ -7,6 +7,9 @@ import re
 from functools import lru_cache
 from typing import Any, Protocol, Sequence
 
+from typing import Any, Protocol, Sequence
+
+
 DEFAULT_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_SIMILARITY_THRESHOLD = 0.75
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
@@ -81,6 +84,9 @@ def _load_encoder(model_name: str) -> Encoder:
         ) from exc
 
     return SentenceTransformer(model_name)
+
+    return SentenceTransformer(model_name)
+
 
 def _to_vectors(raw_embeddings: Any, expected_count: int) -> list[list[float]]:
     if hasattr(raw_embeddings, "tolist"):

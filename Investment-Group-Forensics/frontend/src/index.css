@@ -1,0 +1,100 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    @apply antialiased;
+  }
+  body {
+    @apply bg-navy-950 text-slate-200 font-body;
+  }
+  h1, h2, h3, h4 {
+    @apply font-display text-white;
+    line-height: 1.2;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-navy-700/70 bg-navy-900/80 shadow-card;
+  }
+  .card-pad {
+    @apply p-5 sm:p-6;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+      transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-primary-600 text-white hover:bg-primary-500;
+  }
+  .btn-accent {
+    @apply btn bg-accent-600 text-white hover:bg-accent-500;
+  }
+  .btn-ghost {
+    @apply btn border border-navy-600 bg-navy-800/60 text-slate-200 hover:bg-navy-700 hover:text-white;
+  }
+  .btn-danger-ghost {
+    @apply btn border border-danger-500/40 bg-danger-500/10 text-danger-300 hover:bg-danger-500/20;
+  }
+  .input {
+    @apply w-full rounded-xl border border-navy-600 bg-navy-850 px-3.5 py-2.5 text-sm text-slate-100
+      placeholder:text-slate-500 focus:border-primary-500 focus:outline-none focus:ring-2
+      focus:ring-primary-500/30 transition-colors;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .chip {
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-navy-600
+      bg-navy-800/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors
+      hover:border-primary-400/60 hover:text-white;
+  }
+  .chip-active {
+    @apply border-primary-500/70 bg-primary-600/20 text-white;
+  }
+  .mock-banner {
+    @apply inline-flex items-center gap-2 rounded-full border border-warning-400/30
+      bg-warning-400/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-warning-400;
+  }
+  .provenance-badge {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border px-3 py-1
+      text-center text-[11px] font-semibold uppercase tracking-wider;
+  }
+  .provenance-demo {
+    @apply border-warning-400/30 bg-warning-400/10 text-warning-400;
+  }
+  .provenance-backend {
+    @apply border-primary-400/30 bg-primary-500/10 text-primary-200;
+  }
+  .provenance-none {
+    @apply border-slate-500/30 bg-slate-500/10 text-slate-300;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: theme('colors.navy.950');
+}
+::-webkit-scrollbar-thumb {
+  background: theme('colors.navy.600');
+  border-radius: 8px;
+}
+
+/* React Flow dark theme */
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__edge-path {
+  stroke-width: 1.6;
+}
+.react-flow__handle {
+  opacity: 0;
+}
