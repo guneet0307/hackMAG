@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import math
 import re
+from functools import lru_cache
+from typing import Any, Protocol, Sequence
+
 from typing import Any, Protocol, Sequence
 
 
@@ -68,6 +71,7 @@ def cosine_similarity(
     return min(1.0, max(-1.0, score))
 
 
+@lru_cache(maxsize=2)
 def _load_encoder(model_name: str) -> Encoder:
     try:
         from sentence_transformers import SentenceTransformer
@@ -78,6 +82,9 @@ def _load_encoder(model_name: str) -> Encoder:
             "Semantic matching requires Sentence Transformers. "
             "Install backend dependencies with `pip install -r requirements.txt`."
         ) from exc
+
+    return SentenceTransformer(model_name)
+
     return SentenceTransformer(model_name)
 
 
