@@ -26,11 +26,11 @@ type ActivityPoint = { timestamp: number; label: string; count: number; burst: b
 const EMPTY_BURSTS: ActivityBurst[] = [];
 
 const CATEGORY_LABEL: Record<CategoryFilter, string> = {
-  all: 'All categories',
-  burst: 'Activity bursts',
-  promo: 'Promotional messages',
-  claim: 'Recurring claims',
-  url: 'URL appearances',
+  all: 'All Categories',
+  burst: 'Activity Bursts',
+  promo: 'Promotional Messages',
+  claim: 'Recurring Claims',
+  url: 'URL Appearances',
 };
 
 const TYPE_STYLES: Record<Exclude<CategoryFilter, 'all'>, { color: string; label: string }> = {
@@ -131,6 +131,14 @@ function dateKey(timestamp: string): string | null {
   return parsed === null ? null : new Date(parsed).toISOString().slice(0, 10);
 }
 
+function timestampInRange(timestamp: string, startDate: string, endDate: string): boolean {
+  const key = dateKey(timestamp);
+  if (!key) return false;
+  if (startDate && key < startDate) return false;
+  if (endDate && key > endDate) return false;
+  return true;
+}
+
 function burstToItem(burst: ActivityBurst, index: number): TimelineItem | null {
   const start = parseTimestamp(burst.start);
   const end = parseTimestamp(burst.end);
@@ -173,15 +181,17 @@ function messageToItem(message: ChatMessage): TimelineItem | null {
 
 export default function PivotTimeline() {
   const { investigation } = useInvestigation();
-  const [selectedDate, setSelectedDate] = useState<string>('all');
-  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [selectedCategories, setSelectedCategories] = useState<Set<Exclude<CategoryFilter, 'all'>> | null>(null);
 
   const demoResult = investigation && !isBackendAnalysisResponse(investigation) ? investigation : null;
-  const messages = demoResult?.messages;
-  const claims = demoResult?.claims;
-  const urls = demoResult?.urls;
-  const bursts = demoResult?.bursts ?? EMPTY_BURSTS;
-  const hasMessageArray = Boolean(demoResult && Array.isArray(demoResult.messages));
+  const normalized = investigation && isBackendAnalysisResponse(investigation) ? investigation.normalized : undefined;
+  const messages = demoResult?.messages ?? normalized?.messages;
+  const claims = demoResult?.claims ?? normalized?.claims;
+  const urls = demoResult?.urls ?? normalized?.urls;
+  const bursts = demoResult?.bursts ?? normalized?.bursts ?? EMPTY_BURSTS;
+  const hasMessageArray = Boolean(messages && Array.isArray(messages));
 
   const messagePoints = useMemo(() => buildActivitySeries(messages?.map((message) => message.timestamp) ?? [], bursts, 'minute'), [messages, bursts]);
   const fiveMinutePoints = useMemo(() => buildActivitySeries(messages?.map((message) => message.timestamp) ?? [], bursts, 'fiveMinutes'), [messages, bursts]);
@@ -200,15 +210,30 @@ export default function PivotTimeline() {
       const key = dateKey(url.firstSeen);
       if (key) dates.add(key);
     });
+    claims?.forEach((claim) => {
+      claim.timestamps?.forEach((timestamp) => {
+        const key = dateKey(timestamp);
+        if (key) dates.add(key);
+      });
+    });
     return Array.from(dates).sort();
-  }, [messages, bursts, urls]);
+  }, [messages, bursts, urls, claims]);
 
-  const activityForDate = useMemo(() => selectedDate === 'all'
-    ? messagePoints
-    : messagePoints.filter((point) => new Date(point.timestamp).toISOString().slice(0, 10) === selectedDate), [messagePoints, selectedDate]);
-  const fiveMinutesForDate = useMemo(() => selectedDate === 'all'
-    ? fiveMinutePoints
-    : fiveMinutePoints.filter((point) => new Date(point.timestamp).toISOString().slice(0, 10) === selectedDate), [fiveMinutePoints, selectedDate]);
+  const invalidRange = Boolean(startDate && endDate && endDate < startDate);
+  const activityForDate = useMemo(() => {
+    if (invalidRange) return [];
+    return messagePoints.filter((point) => {
+      const key = new Date(point.timestamp).toISOString().slice(0, 10);
+      return (!startDate || key >= startDate) && (!endDate || key <= endDate);
+    });
+  }, [endDate, invalidRange, messagePoints, startDate]);
+  const fiveMinutesForDate = useMemo(() => {
+    if (invalidRange) return [];
+    return fiveMinutePoints.filter((point) => {
+      const key = new Date(point.timestamp).toISOString().slice(0, 10);
+      return (!startDate || key >= startDate) && (!endDate || key <= endDate);
+    });
+  }, [endDate, invalidRange, fiveMinutePoints, startDate]);
 
   const events = useMemo<TimelineItem[]>(() => {
     if (!investigation) return [];
@@ -238,18 +263,57 @@ export default function PivotTimeline() {
     return derived;
   }, [bursts, demoResult, investigation, messages, urls]);
 
-  const filteredEvents = useMemo(() => events
-    .filter((event) => selectedDate === 'all' || dateKey(event.timestamp) === selectedDate)
-    .filter((event) => category === 'all' || event.type === category)
-    .sort((a, b) => (parseTimestamp(a.timestamp) ?? 0) - (parseTimestamp(b.timestamp) ?? 0)), [category, events, selectedDate]);
+  const filteredEvents = useMemo(() => {
+    if (invalidRange) return [];
+    return events
+      .filter((event) => timestampInRange(event.timestamp, startDate, endDate))
+      .filter((event) => selectedCategories === null || selectedCategories.has(event.type))
+      .sort((a, b) => (parseTimestamp(a.timestamp) ?? 0) - (parseTimestamp(b.timestamp) ?? 0));
+  }, [endDate, events, invalidRange, selectedCategories, startDate]);
 
   const urlCounts = useMemo(() => urls?.map((url) => ({ url: url.url, appearances: url.appearances })) ?? null, [urls]);
-  const claimCounts = useMemo(() => claims?.map((claim) => ({ claim: claim.claim, occurrences: claim.occurrences })) ?? null, [claims]);
+  const claimCounts = useMemo(() => {
+    if (!claims) return null;
+    const counts = new Map<string, number>();
+    const inSelectedRange = (timestamp?: string) => {
+      if (!timestamp) return !startDate && !endDate;
+      return timestampInRange(timestamp, startDate, endDate);
+    };
+
+    claims.forEach((claim) => {
+      if (claim.claimOccurrences?.length) {
+        claim.claimOccurrences.forEach((occurrence) => {
+          if (!inSelectedRange(occurrence.timestamp)) return;
+          new Set(occurrence.categories
+            .flatMap((category) => category.split(','))
+            .map((category) => category.trim())
+            .filter(Boolean))
+            .forEach((category) => counts.set(category, (counts.get(category) ?? 0) + 1));
+        });
+        return;
+      }
+
+      if (!demoResult) return;
+      if (!startDate && !endDate) {
+        const categories = Array.from(new Set(
+          claim.claim
+            .split(',')
+            .map((category) => category.trim())
+            .filter(Boolean),
+        ));
+        categories.forEach((category) => counts.set(category, (counts.get(category) ?? 0) + claim.occurrences));
+      }
+    });
+
+    return Array.from(counts.entries())
+      .map(([claim, occurrences]) => ({ claim, occurrences }))
+      .sort((a, b) => b.occurrences - a.occurrences || a.claim.localeCompare(b.claim));
+  }, [claims, demoResult, endDate, startDate]);
   const filteredUrlCounts = useMemo(() => urlCounts?.filter((url) => {
-    if (selectedDate === 'all') return true;
+    if (!startDate && !endDate) return true;
     const selectedUrls = urls?.filter((item) => item.url === url.url) ?? [];
-    return selectedUrls.some((item) => dateKey(item.firstSeen) === selectedDate);
-  }) ?? null, [selectedDate, urlCounts, urls]);
+    return selectedUrls.some((item) => timestampInRange(item.firstSeen, startDate, endDate));
+  }) ?? null, [endDate, startDate, urlCounts, urls]);
 
   const tooltipStyle = {
     backgroundColor: '#0d1730',
@@ -268,8 +332,8 @@ export default function PivotTimeline() {
 
   const demoMode = Boolean(demoResult?.source === 'synthetic-demo');
   const subtitle = demoMode
-    ? 'Synthetic demonstration timeline. Date filters select calendar days; category filters apply to timestamped timeline events, not the message activity charts.'
-    : 'Timeline derived from the selected result only. Date filters select available UTC calendar dates; category filters apply to timestamped events, not message activity charts.';
+    ? 'Synthetic demonstration timeline.'
+    : 'Review timestamped findings for the selected investigation.';
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -280,18 +344,32 @@ export default function PivotTimeline() {
         actions={<span className={getProvenanceBadgeClass(investigation)}>{getProvenanceLabel(investigation)}</span>}
       />
 
-      <div className="card card-pad mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Date filter">
-          <CalendarDays className="h-4 w-4 text-slate-500" />
-          <button onClick={() => setSelectedDate('all')} className={`chip ${selectedDate === 'all' ? 'chip-active' : ''}`} aria-pressed={selectedDate === 'all'}>All dates</button>
-          {dateOptions.map((date) => <button key={date} onClick={() => setSelectedDate(date)} className={`chip ${selectedDate === date ? 'chip-active' : ''}`} aria-pressed={selectedDate === date}>{date}</button>)}
-          {dateOptions.length === 0 && <span className="text-xs text-slate-500">No valid timestamps available for date filtering.</span>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Timeline event category filter">
-          {(Object.keys(CATEGORY_LABEL) as CategoryFilter[]).map((item) => (
-            <button key={item} onClick={() => setCategory(item)} className={`chip ${category === item ? 'chip-active' : ''}`} aria-pressed={category === item}>{CATEGORY_LABEL[item]}</button>
-          ))}
-          <span className="basis-full text-xs text-slate-500">Category filters affect the timestamped event list only.</span>
+      <div className="card card-pad mb-6 space-y-5">
+        <div>
+          <div className="mb-3 flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-slate-500" />
+            <h2 className="text-sm font-semibold text-white">Date range</h2>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label className="text-xs text-slate-400">Start date
+              <input type="date" value={startDate} min={dateOptions[0] || undefined} max={dateOptions[dateOptions.length - 1] || undefined}
+                onChange={(event) => setStartDate(event.target.value)}
+                className="mt-1 block rounded-lg border border-navy-700 bg-navy-850 px-3 py-2 text-sm text-slate-200" />
+            </label>
+            <label className="text-xs text-slate-400">End date
+              <input type="date" value={endDate} min={dateOptions[0] || undefined} max={dateOptions[dateOptions.length - 1] || undefined}
+                onChange={(event) => setEndDate(event.target.value)}
+                className="mt-1 block rounded-lg border border-navy-700 bg-navy-850 px-3 py-2 text-sm text-slate-200" />
+            </label>
+            <button onClick={() => { setStartDate(''); setEndDate(''); }} className="btn-ghost">All dates</button>
+          </div>
+          {invalidRange ? (
+            <p className="mt-2 text-xs text-danger-300">End date must be on or after the start date.</p>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">
+              Selected range: {startDate || dateOptions[0] || 'first available date'} to {endDate || dateOptions[dateOptions.length - 1] || 'last available date'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -342,12 +420,11 @@ export default function PivotTimeline() {
 
         <div className="card card-pad">
           <h2 className="text-base font-semibold">Recurring claim occurrences</h2>
-          <p className="mb-3 text-xs text-slate-500">Claim occurrence totals are not date-filtered because claim timestamps are not available.</p>
-          {claimCounts?.length ? <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={claimCounts} layout="vertical" margin={{ top: 8, right: 16, left: 30, bottom: 0 }}>
+          {claimCounts?.length ? <ResponsiveContainer width="100%" height={Math.max(200, claimCounts.length * 34)}>
+            <BarChart data={claimCounts} layout="vertical" margin={{ top: 8, right: 16, left: 8, bottom: 0 }}>
               <CartesianGrid stroke="#1a2a4f" strokeDasharray="3 3" horizontal={false} />
               <XAxis type="number" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} axisLine={false} allowDecimals={false} />
-              <YAxis type="category" dataKey="claim" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} axisLine={false} width={160} />
+              <YAxis type="category" dataKey="claim" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} axisLine={false} width={240} />
               <Tooltip contentStyle={tooltipStyle} cursor={{ fill: '#6366f122' }} />
               <Bar dataKey="occurrences" name="Occurrences" fill="#f59e0b" radius={[0, 4, 4, 0]} barSize={12} />
             </BarChart>
@@ -355,29 +432,60 @@ export default function PivotTimeline() {
         </div>
       </div>
 
+      <section className="card card-pad mt-6" aria-labelledby="timeline-event-filters">
+        <h2 id="timeline-event-filters" className="text-sm font-semibold text-white">Timeline Event Filters</h2>
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Timeline event category filters">
+          <button
+            onClick={() => setSelectedCategories(null)}
+            className={`chip ${selectedCategories === null ? 'chip-active' : ''}`}
+            aria-pressed={selectedCategories === null}
+          >All Categories</button>
+          {(Object.keys(CATEGORY_LABEL).filter((item) => item !== 'all') as Exclude<CategoryFilter, 'all'>[]).map((item) => (
+            <button
+              key={item}
+              onClick={() => setSelectedCategories((current) => {
+                const next = new Set(current ?? []);
+                if (next.has(item)) next.delete(item);
+                else next.add(item);
+                return next;
+              })}
+              className={`chip ${selectedCategories?.has(item) ? 'chip-active' : ''}`}
+              aria-pressed={selectedCategories?.has(item) ?? false}
+            >{CATEGORY_LABEL[item]}</button>
+          ))}
+        </div>
+        <button onClick={() => { setStartDate(''); setEndDate(''); setSelectedCategories(null); }} className="btn-ghost mt-4">Reset Filters</button>
+      </section>
+
       <section className="mt-8" aria-labelledby="tl-events">
         <h2 id="tl-events" className="mb-3 flex items-center gap-2 text-lg font-semibold">
           <Zap className="h-5 w-5 text-warning-400" /> Timestamped timeline events
           <span className="text-sm font-normal text-slate-500">({filteredEvents.length} shown)</span>
         </h2>
-        {filteredEvents.length === 0 ? (
+        {invalidRange ? (
+          <MetricUnavailable message="End date must be on or after the start date." />
+        ) : filteredEvents.length === 0 ? (
           <MetricUnavailable message={isBackendAnalysisResponse(investigation)
-            ? 'Unavailable: the backend response does not include message-level, burst, or URL timestamp records needed to build timeline events.'
-            : 'No timestamped message, burst, or URL events match the current date and category filters. Claims without timestamps remain in the claims chart only.'} />
+            ? 'No timestamped events match the selected date range and categories.'
+            : 'No timestamped message, burst, or URL events match the selected date range and categories.'} />
         ) : (
-          <div className="relative space-y-4 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-navy-600 sm:before:left-1/2">
-            {filteredEvents.map((event, index) => {
-              const eventDate = dateKey(event.timestamp);
-              const dayNumber = eventDate ? Number(eventDate.slice(-2)) : index;
-              return (
-                <div key={event.id} className="relative sm:pl-0">
-                  <span className="absolute left-0 top-6 z-10 h-3.5 w-3.5 rounded-full border-2 border-navy-950 bg-primary-400 sm:left-1/2 sm:-ml-[7px]" aria-hidden="true" />
-                  <div className={dayNumber % 2 === 0 ? 'sm:pl-[calc(50%+24px)]' : 'sm:pr-[calc(50%+24px)]'}>
-                    <EventCard event={event} />
-                  </div>
-                </div>
-              );
-            })}
+          <div className="-mx-2 overflow-x-auto px-2 pb-3 sm:mx-0 sm:px-0">
+            <div className="relative min-w-max px-4">
+              <div className="absolute left-4 right-4 top-[76px] h-px bg-navy-600" aria-hidden="true" />
+              <ol className="flex items-start gap-4 sm:gap-5" aria-label="Chronological timeline events">
+                {filteredEvents.map((event) => (
+                  <li key={event.id} className="relative w-[16.5rem] shrink-0 sm:w-72">
+                    <p className="mb-3 h-12 text-center text-xs leading-5 text-slate-400">
+                      {formatDateTime(event.timestamp)}
+                    </p>
+                    <span className="absolute left-1/2 top-[70px] z-10 h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-navy-950 bg-primary-400" aria-hidden="true" />
+                    <div className="mt-7">
+                      <EventCard event={event} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
         )}
       </section>

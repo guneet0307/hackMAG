@@ -182,7 +182,18 @@ function getGraphModel(result: InvestigationResult | null): GraphModel | null {
       synthetic: true,
     };
   }
-  if (isBackendAnalysisResponse(result)) return null;
+  if (isBackendAnalysisResponse(result)) {
+    if (!result.normalized) return null;
+    return buildSelectedGraph({
+      investigationId: result.filename,
+      source: 'api',
+      messages: result.normalized.messages,
+      similarityGroups: result.normalized.similarityGroups,
+      claims: result.normalized.claims,
+      bursts: result.normalized.bursts,
+      urls: result.normalized.urls,
+    });
+  }
   return buildSelectedGraph(result);
 }
 
@@ -220,7 +231,11 @@ function makeLayout(model: GraphModel): { nodes: Node[]; edges: Edge[] } {
     source: edge.source,
     target: edge.target,
     label: edge.label,
-    labelStyle: { fill: '#94a3b8', fontSize: 9 },
+    labelStyle: { fill: '#cbd5e1', fontSize: 10, fontWeight: 500 },
+    labelShowBg: true,
+    labelBgStyle: { fill: '#0d1730', fillOpacity: 0.96, stroke: '#24375f', strokeWidth: 1 },
+    labelBgPadding: [6, 3],
+    labelBgBorderRadius: 6,
     style: { stroke: '#24375f', strokeWidth: 1.6 },
     markerEnd: { type: MarkerType.ArrowClosed, color: '#24375f' },
   }));

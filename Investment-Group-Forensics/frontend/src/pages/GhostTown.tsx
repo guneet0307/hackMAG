@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { EyeOff, MessageSquare, RotateCcw, ShieldCheck } from 'lucide-react';
+import { EyeOff, RotateCcw } from 'lucide-react';
 import PageHeader from '@/components/navigation/PageHeader';
 import { formatTime } from '@/utils/format';
 import EmptyState from '@/components/common/EmptyState';
@@ -56,8 +56,9 @@ export default function GhostTown() {
   const [showHidden, setShowHidden] = useState(true);
 
   const analysisResult = investigation && !isBackendAnalysisResponse(investigation) ? investigation : null;
-  const messages = analysisResult?.messages ?? EMPTY_MESSAGES;
-  const groups = analysisResult?.similarityGroups ?? EMPTY_GROUPS;
+  const normalized = investigation && isBackendAnalysisResponse(investigation) ? investigation.normalized : undefined;
+  const messages = analysisResult?.messages ?? normalized?.messages ?? EMPTY_MESSAGES;
+  const groups = analysisResult?.similarityGroups ?? normalized?.similarityGroups ?? EMPTY_GROUPS;
   const validGroupIds = useMemo(() => new Set(groups.map((group) => group.id.trim()).filter(Boolean)), [groups]);
   const getClusterId = useCallback((message: ChatMessage) => {
     const id = typeof message.clusterId === 'string' ? message.clusterId.trim() : '';
@@ -93,29 +94,13 @@ export default function GhostTown() {
     });
   }, [filter, getClusterId, isHidden, messages, showHidden]);
 
-  const hiddenClusterCount = messages.filter(isHidden).length;
-  const remainingCount = messages.length - hiddenClusterCount;
-  const filteredPct = messages.length ? Math.round((hiddenClusterCount / messages.length) * 100) : 0;
-
-  const groupById = useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
-  const clusterIds = useMemo(() => Array.from(clusteredMessageIds).sort(), [clusteredMessageIds]);
-
-  const toggleCluster = (id: string) => {
-    setHiddenClusters((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
   const resetFilters = () => {
     setFilter('all');
     setHiddenClusters(new Set());
     setShowHidden(true);
   };
 
-  const replayUnavailable = !investigation || isBackendAnalysisResponse(investigation) || !analysisResult?.messages?.length;
+  const replayUnavailable = !investigation || (!analysisResult && !normalized) || !messages.length;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -145,13 +130,13 @@ export default function GhostTown() {
               : 'The selected result does not contain message-level data. Synthetic sample messages are not shown as a fallback.'}
         />
       ) : (
-      <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
+      <div className="mx-auto flex max-w-4xl justify-center">
         {/* Conversation viewer */}
-        <div className="card flex flex-col overflow-hidden">
+        <div className="card flex w-full max-w-3xl flex-col overflow-hidden">
           <div className="flex items-center gap-3 border-b border-navy-700/70 bg-navy-850 px-4 py-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600/30 font-display text-sm font-semibold text-primary-200">IG</span>
             <div>
-              <p className="text-sm font-semibold text-white">{analysisResult.investigationId}</p>
+              <p className="text-sm font-semibold text-white">{analysisResult?.investigationId ?? (investigation && isBackendAnalysisResponse(investigation) ? investigation.filename : 'Investigation')}</p>
               <p className="text-xs text-slate-500">{messages.length} messages · {getProvenanceLabel(investigation)}</p>
             </div>
           </div>
@@ -188,64 +173,6 @@ export default function GhostTown() {
             ))}
           </div>
         </div>
-
-        {/* Controls & stats */}
-        <aside className="space-y-5">
-          {hasClusters && <div className="card card-pad">
-            <h2 className="text-base font-semibold">Select clusters to hide</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              Only cluster IDs present in the selected messages and group records are listed. Hiding clusters affects this view only.
-            </p>
-            <ul className="mt-4 space-y-2">
-              {clusterIds.map((id) => {
-                const group: SimilarityGroup | undefined = groupById.get(id);
-                const active = hiddenClusters.has(id);
-                return (
-                  <li key={id}>
-                    <button
-                      onClick={() => toggleCluster(id)}
-                      aria-pressed={active}
-                      className={`w-full rounded-xl border p-3 text-left transition-colors ${
-                        active ? 'border-danger-500/50 bg-danger-500/10' : 'border-navy-700 bg-navy-850/70 hover:border-primary-500/40'
-                      }`}
-                    >
-                      <p className="flex items-center justify-between text-xs font-semibold text-white">
-                        Cluster {id}{group ? ` · ${group.label}` : ''}
-                        <span className={active ? 'text-danger-300' : 'text-slate-500'}>{active ? 'hidden' : 'visible'}</span>
-                      </p>
-                      {group && <p className="mt-1 text-[11px] text-slate-500">{group.messageCount} messages · {group.similarity}% similarity</p>}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>}
-
-          <div className="card card-pad">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <MessageSquare className="h-4 w-4 text-primary-300" /> Replay statistics
-            </h2>
-            <dl className="mt-4 space-y-2.5 text-sm">
-              {[
-                ['Original message count', messages.length.toLocaleString()],
-                ['Remaining message count', remainingCount.toLocaleString()],
-                ...(hasClusters ? [
-                  ['Hidden cluster messages', hiddenClusterCount.toLocaleString()],
-                  ['Percentage hidden', `${filteredPct}%`],
-                ] : []),
-              ].map(([k, v]) => (
-                <div key={k} className="flex items-center justify-between rounded-lg border border-navy-700 bg-navy-850/70 px-3 py-2">
-                  <dt className="text-xs text-slate-400">{k}</dt>
-                  <dd className="font-display font-semibold text-white">{v}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-4 flex items-start gap-2 text-[11px] leading-relaxed text-slate-500">
-              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success-400" />
-              Filtering is view-only. The original dataset is untouched and can be restored at any time with Reset Filters.
-            </p>
-          </div>
-        </aside>
       </div>
       )}
     </div>

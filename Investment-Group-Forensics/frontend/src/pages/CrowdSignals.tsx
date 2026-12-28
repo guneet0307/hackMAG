@@ -6,6 +6,7 @@ import EmptyState from '@/components/common/EmptyState';
 import { useInvestigation } from '@/context/InvestigationContext';
 import { isBackendAnalysisResponse } from '@/types/investigation';
 import { getProvenanceBadgeClass, getProvenanceLabel } from '@/utils/provenance';
+import { normalizeBackendResponse } from '@/services/investigationService';
 
 type Filter = 'all' | 'promo' | 'claims' | 'bursts' | 'urls';
 
@@ -40,10 +41,13 @@ export default function CrowdSignals() {
   const { investigation } = useInvestigation();
   const demoInvestigation = investigation && !isBackendAnalysisResponse(investigation) ? investigation : null;
   const backendResult = investigation ? isBackendAnalysisResponse(investigation) : false;
-  const similarityGroups = demoInvestigation?.similarityGroups ?? [];
-  const investmentClaims = demoInvestigation?.claims ?? [];
-  const activityBursts = demoInvestigation?.bursts ?? [];
-  const sharedUrls = demoInvestigation?.urls ?? [];
+  const normalized = investigation && isBackendAnalysisResponse(investigation)
+    ? (investigation.normalized ?? normalizeBackendResponse(investigation).normalized)
+    : undefined;
+  const similarityGroups = demoInvestigation?.similarityGroups ?? normalized?.similarityGroups ?? [];
+  const investmentClaims = demoInvestigation?.claims ?? normalized?.claims ?? [];
+  const activityBursts = demoInvestigation?.bursts ?? normalized?.bursts ?? [];
+  const sharedUrls = demoInvestigation?.urls ?? normalized?.urls ?? [];
   const hasSignals = similarityGroups.length + investmentClaims.length + activityBursts.length + sharedUrls.length > 0;
 
   const show = useMemo(
@@ -77,7 +81,7 @@ export default function CrowdSignals() {
       {!hasSignals ? (
         <EmptyState
           title={investigation ? 'No crowd signals available' : 'No investigation selected'}
-          description={backendResult ? 'The backend response is stored, but similarity groups, claims, bursts, and URL records are not included in the confirmed response contract.' : investigation ? 'No similarity groups, claims, bursts, or URL records are available in this selected result. Other result fields are not substituted.' : 'Run or select an investigation to view its crowd signal records.'}
+          description={backendResult ? 'No signal records were detected in the uploaded investigation.' : investigation ? 'No similarity groups, claims, bursts, or URL records are available in this selected result. Other result fields are not substituted.' : 'Run or select an investigation to view its crowd signal records.'}
         />
       ) : <div className="space-y-8">
         {/* A. Similar promotional messages */}
@@ -134,15 +138,30 @@ export default function CrowdSignals() {
             <h2 id="cs-claims" className="mb-3 flex items-center gap-2 text-lg font-semibold">
               <Quote className="h-5 w-5 text-warning-400" /> Repeated testimonials &amp; recurring claims
             </h2>
-            {investmentClaims.length === 0 ? <p className="card card-pad text-sm text-slate-400">No recurring investment claims are available.</p> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {investmentClaims.length === 0 ? <p className="card card-pad text-sm text-slate-400">No recurring investment claims are available.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {investmentClaims.map((c) => (
-                <article key={c.id} className="card card-pad">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-white">{c.claim}</h3>
-                    <span className={`badge ${riskStyles[c.risk]}`}>{c.occurrences}×</span>
+                <article key={c.id} className="card card-pad min-w-0">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <h3 className="min-w-0 flex-1 break-words text-sm font-semibold leading-5 text-white">{c.claim}</h3>
+                    <span className={`badge shrink-0 whitespace-nowrap ${riskStyles[c.risk]}`}>{c.occurrences}×</span>
                   </div>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-400">&ldquo;{c.example}&rdquo;</p>
-                  <p className="mt-3 text-[11px] text-slate-500">Posted by {c.senders.join(', ')}</p>
+                  <ul className="mt-3 space-y-3">
+                    {(c.evidence?.length ? c.evidence : [{
+                      message: c.example,
+                      sender: c.senders.join(', ') || 'Unknown',
+                      timestamp: c.timestamps?.[0],
+                    }]).map((entry, index) => (
+                      <li key={`${entry.timestamp ?? ''}-${entry.sender}-${entry.message}-${index}`} className="rounded-xl border border-navy-700 bg-navy-900 p-3">
+                        <p className="text-xs leading-relaxed text-slate-300">&ldquo;{entry.message}&rdquo;</p>
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          {entry.sender}{entry.timestamp ? ` · ${formatDateTime(entry.timestamp)}` : ''}
+                        </p>
+                        {entry.reasons?.length ? (
+                          <p className="mt-2 text-[11px] leading-relaxed text-slate-400">{entry.reasons.join(' ')}</p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
                 </article>
               ))}
             </div>}
@@ -242,7 +261,7 @@ export default function CrowdSignals() {
           <MessageSquare className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
           <p className="text-xs leading-relaxed text-slate-400">
             {backendResult
-              ? 'The selected backend response does not provide the signal records shown on this page. No backend findings are displayed here.'
+              ? 'These signal records come from the selected backend investigation. Repetition or synchronised posting is an investigative indicator, not proof of shared identity or intent.'
               : investigation
                 ? demoInvestigation?.source === 'synthetic-demo'
                   ? 'These are synthetic demonstration findings, not verified analysis. Similar wording or synchronised posting does not prove shared identity or intent, and nothing here labels any participant a scammer or the group fraudulent.'

@@ -1,4 +1,4 @@
-interface DistributionRow {
+export interface DistributionRow {
   label: string;
   range: string;
   count: number;
@@ -7,11 +7,12 @@ interface DistributionRow {
 
 export default function RiskBreakdown({ distribution }: { distribution: DistributionRow[] }) {
   const total = distribution.reduce((s, r) => s + r.count, 0) || 1;
+  const hasRows = distribution.some((row) => row.count > 0);
 
   return (
     <div className="card card-pad">
       <h2 className="text-base font-semibold">Risk Distribution</h2>
-      <p className="mt-1 text-xs text-slate-500">How findings spread across indicator severity bands.</p>
+      {!hasRows && <p className="mt-5 text-sm text-slate-400">No severity records are available.</p>}
       <ul className="mt-5 space-y-4">
         {distribution.map((row) => (
           <li key={row.label}>
@@ -19,7 +20,6 @@ export default function RiskBreakdown({ distribution }: { distribution: Distribu
               <span className="flex items-center gap-2 text-slate-300">
                 <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: row.color }} />
                 {row.label}
-                <span className="text-xs text-slate-500">({row.range})</span>
               </span>
               <span className="font-semibold text-white">{row.count}</span>
             </div>

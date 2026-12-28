@@ -95,6 +95,9 @@ function generateBackendPdf(response: BackendAnalysisResponse) {
     ['Top suspicious senders', response.top_suspicious_senders],
     ['Weights used', response.weights_used],
     ['Thresholds used', response.thresholds_used],
+    ['Semantic analysis', response.semantic_analysis],
+    ['ML analysis', response.ml_analysis],
+    ['Message grades', response.message_grades],
   ];
   optionalFields.forEach(([label, value]) => {
     if (value === undefined || value === null) return;
@@ -169,6 +172,9 @@ export default function Report() {
             ['Top suspicious senders', backendResponse.top_suspicious_senders],
             ['Weights used', backendResponse.weights_used],
             ['Thresholds used', backendResponse.thresholds_used],
+            ['Semantic analysis', backendResponse.semantic_analysis],
+            ['ML analysis', backendResponse.ml_analysis],
+            ['Message grades', backendResponse.message_grades],
           ].map(([label, value]) => value !== null && value !== undefined && (
             <div key={label as string} className="mt-5">
               <h2 className="text-base font-semibold">{label as string}</h2>

@@ -8,29 +8,31 @@ export default function RecentFindings({ findings }: { findings: Finding[] }) {
   const navigate = useNavigate();
 
   if (findings.length === 0) {
-    return <EmptyState title="No findings yet" description="Run an investigation to populate this feed." />;
+    return <EmptyState title="No suspicious findings detected" description="No suspicious findings detected in this investigation." />;
   }
 
   return (
     <div className="card card-pad">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-base font-semibold">Recent Findings</h2>
-        <span className="mock-banner">Synthetic</span>
       </div>
       <ul className="space-y-3">
         {findings.map((f) => (
           <li key={f.id} className="rounded-xl border border-navy-700/70 bg-navy-850/70 p-4 transition-colors hover:border-primary-500/40">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <h3 className="text-sm font-semibold text-white">{f.title}</h3>
-              <span className={`badge ${riskStyles[f.risk]}`}>{f.risk === 'high' ? 'Elevated indicators' : f.risk === 'medium' ? 'Some indicators' : 'Few indicators'}</span>
+              <span className={`badge ${riskStyles[f.risk]}`}>{f.risk === 'critical' ? 'Critical' : f.risk === 'high' ? 'High' : f.risk === 'medium' ? 'Medium' : 'Low'}</span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">
               <span className="inline-flex items-center gap-1">
                 <Tag className="h-3 w-3" /> {f.category}
               </span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3" /> {formatDateTime(f.timestamp)}
-              </span>
+              {f.sender && <span>Sender: {f.sender}</span>}
+              {f.timestamp && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3 w-3" /> {formatDateTime(f.timestamp)}
+                </span>
+              )}
             </div>
             <p className="mt-2 text-sm leading-relaxed text-slate-300">{f.evidence}</p>
             <button

@@ -2,12 +2,12 @@ import { isBackendAnalysisResponse, type InvestigationResult } from '@/types/inv
 
 export type ProvenanceLabel =
   | 'Synthetic demonstration data'
-  | 'Backend analysis result'
+  | 'Real analysis result'
   | 'No investigation selected';
 
 export function getProvenanceLabel(result: InvestigationResult | null): ProvenanceLabel {
   if (!result) return 'No investigation selected';
-  if (isBackendAnalysisResponse(result) || result.source === 'api') return 'Backend analysis result';
+  if (isBackendAnalysisResponse(result) || result.source === 'api') return 'Real analysis result';
   return 'Synthetic demonstration data';
 }
 

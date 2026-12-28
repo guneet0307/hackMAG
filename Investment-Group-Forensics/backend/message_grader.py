@@ -11,6 +11,29 @@ RETURN_PROMISE = (
 URGENCY = r"\b(last chance|hurry|limited (slots?|seats?)|today only|join (now|today)|act now|aaj hi|jaldi|entry band)\b"
 SOCIAL_PROOF = r"\b\d+\+?\s+(members|people|log)\b.*\b(profit|earn|kama)|\bsabko\b.*\bpayout\b"
 
+# Separate message-level indicator patterns. These do not affect group risk
+# scoring weights; they only make the explainable per-message grade more precise.
+WITHDRAWAL_RESTRICTION = (
+    r"\b(withdraw(?:al)?s?\s+(?:locked|restricted|blocked|disabled)|"
+    r"cannot\s+withdraw|can't\s+withdraw|no\s+withdrawals?\s+(?:until|before)|"
+    r"release\s+(?:fee|charge)|unlock\s+(?:fee|deposit))\b"
+)
+IMPERSONATION = (
+    r"\b(?:we\s+are|i\s+am)\s+(?:the\s+)?(?:official|verified|regulator|sebi|admin)\b|"
+    r"\b(?:official|verified)\s+(?:support|account|advisor|representative|admin)\b"
+)
+PAYMENT_REQUEST = (
+    r"\b(?:send|pay|deposit|transfer|upi|paytm|gpay)\b.{0,50}"
+    r"\b(?:upi|paytm|gpay|account|fee|payment|₹|rs\.?|inr)\b"
+)
+
+SEVERITY_THRESHOLDS = {
+    "low": 24,
+    "medium": 49,
+    "high": 84,
+    "critical": 85,
+}
+
 
 def _find(pattern: str, text: str) -> str:
     """Return the first non-negated match, or an empty string."""
@@ -36,36 +59,68 @@ def grade_message(
     promise = _find(RETURN_PROMISE, text)
     urgency = _find(URGENCY, text)
     proof = _find(SOCIAL_PROOF, text)
+    withdrawal = _find(WITHDRAWAL_RESTRICTION, text)
+    impersonation = _find(IMPERSONATION, text)
+    payment_request = _find(PAYMENT_REQUEST, text)
 
     reasons = []
+    risk_points = 0
     if promise:
         reasons.append(f"Return promise: '{promise}'")
+        risk_points += 25
     if urgency:
         reasons.append(f"Urgency wording: '{urgency}'")
+        risk_points += 15
     if proof:
         reasons.append(f"Social proof wording: '{proof}'")
+        risk_points += 15
+    if withdrawal:
+        reasons.append(f"Withdrawal restriction: '{withdrawal}'")
+        risk_points += 25
+    if impersonation:
+        reasons.append(f"Impersonation/official-identity claim: '{impersonation}'")
+        risk_points += 20
+    if payment_request:
+        reasons.append(f"Payment request: '{payment_request}'")
+        risk_points += 15
     if detected_claims:
         reasons.append("Claim checker: " + ", ".join(map(str, detected_claims)))
+        severe_claims = {
+            "guaranteed_returns",
+            "unrealistic_profit_percentage",
+            "unrealistic_return_timeframe",
+            "double_your_money",
+        }
+        risk_points += 25 if any(claim in severe_claims for claim in detected_claims) else 10
     for label in sorted(labels):
         reasons.append(f"ML: {label} ({probabilities[label]:.0%})")
+        risk_points += 8
     if suspicious_link:
         reasons.append("Flagged link")
+        risk_points += 25
     if is_repeated:
         reasons.append("Similar to another message")
+        risk_points += 15
 
-    rule_claim = bool(promise or detected_claims)
-    ml_claim = "Guaranteed-return claim" in labels
-    promo = bool(urgency or proof or labels - {"Guaranteed-return claim"})
-
-    # High needs a rule or link hit plus a second kind of evidence.
-    if (rule_claim and (suspicious_link or ml_claim or promo)) or (
-        suspicious_link and (ml_claim or promo)
-    ):
+    # Critical requires a substantial evidence combination, not a weak keyword.
+    # The one-keyword guard prevents a single urgency or claim phrase from
+    # reaching Critical even if future point tuning changes.
+    risk_points = min(100, risk_points)
+    if risk_points >= SEVERITY_THRESHOLDS["critical"] and len(reasons) >= 3:
+        grade = "Critical"
+    elif risk_points >= 50:
         grade = "High"
-    elif rule_claim or ml_claim or promo or suspicious_link or is_repeated:
+    elif risk_points >= 25:
         grade = "Medium"
     else:
         grade = "Low"
 
-    return {"grade": grade, "reasons": reasons, "ml_labels": sorted(labels),
-            "is_repeated": is_repeated, "suspicious_link": suspicious_link}
+    return {
+        "grade": grade,
+        "risk_score": risk_points,
+        "severity_thresholds": {"Low": "0-24", "Medium": "25-49", "High": "50-84", "Critical": "85-100 (3+ evidence reasons)"},
+        "reasons": reasons,
+        "ml_labels": sorted(labels),
+        "is_repeated": is_repeated,
+        "suspicious_link": suspicious_link,
+    }

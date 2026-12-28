@@ -104,7 +104,7 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip().rstrip("/")
     for origin in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173",
+        "http://localhost:5173,http://127.0.0.1:5173",
     ).split(",")
     if origin.strip()
 ]
@@ -632,6 +632,15 @@ async def analyze_chat(file: UploadFile = File(...)) -> dict[str, Any]:
             ),
             "format": platform_format,
             "parse_summary": asdict(parse_stats),
+            "analysis_messages": [
+                {
+                    "index": index,
+                    "timestamp": message.get("timestamp"),
+                    "sender": message.get("sender", "Unknown"),
+                    "message": str(message.get("message") or ""),
+                }
+                for index, message in enumerate(parsed_messages)
+            ],
             **report,
         }
 

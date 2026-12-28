@@ -9,6 +9,7 @@ export interface Toast {
 
 interface InvestigationContextValue {
   investigation: InvestigationResult | null;
+  investigations: InvestigationResult[];
   loading: boolean;
   toasts: Toast[];
   setInvestigation: (result: InvestigationResult | null) => void;
@@ -22,9 +23,48 @@ const InvestigationContext = createContext<InvestigationContextValue | null>(nul
 let toastSeq = 1;
 
 export function InvestigationProvider({ children }: { children: ReactNode }) {
-  const [investigation, setInvestigation] = useState<InvestigationResult | null>(null);
+  const [investigation, setInvestigationState] = useState<InvestigationResult | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('crowdxray.selected-investigation');
+      return saved ? JSON.parse(saved) as InvestigationResult : null;
+    } catch {
+      return null;
+    }
+  });
+  const [investigations, setInvestigations] = useState<InvestigationResult[]>(() => {
+    try {
+      const saved = sessionStorage.getItem('crowdxray.investigations');
+      return saved ? JSON.parse(saved) as InvestigationResult[] : [];
+    } catch {
+      return [];
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const setInvestigation = useCallback((result: InvestigationResult | null) => {
+    setInvestigationState(result);
+    try {
+      if (result) sessionStorage.setItem('crowdxray.selected-investigation', JSON.stringify(result));
+      else sessionStorage.removeItem('crowdxray.selected-investigation');
+    } catch {
+      // Storage may be unavailable; in-memory state remains usable.
+    }
+    if (result) {
+      setInvestigations((current) => {
+        const serialized = JSON.stringify(result);
+        const next = current.some((item) => JSON.stringify(item) === serialized)
+          ? current
+          : [result, ...current];
+        try {
+          sessionStorage.setItem('crowdxray.investigations', JSON.stringify(next));
+        } catch {
+          // Storage may be unavailable; in-memory state remains usable.
+        }
+        return next;
+      });
+    }
+  }, []);
 
   const pushToast = useCallback((kind: Toast['kind'], message: string) => {
     const id = toastSeq++;
@@ -39,6 +79,7 @@ export function InvestigationProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       investigation,
+      investigations,
       loading,
       toasts,
       setInvestigation,
@@ -46,7 +87,7 @@ export function InvestigationProvider({ children }: { children: ReactNode }) {
       pushToast,
       dismissToast,
     }),
-    [investigation, loading, toasts, pushToast, dismissToast],
+    [investigation, investigations, loading, toasts, pushToast, dismissToast, setInvestigation],
   );
 
   return <InvestigationContext.Provider value={value}>{children}</InvestigationContext.Provider>;

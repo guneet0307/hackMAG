@@ -502,6 +502,7 @@ def _score_claims(
             "unique_claim_categories": sorted(all_unique_categories),
             "claims_by_risk": claims_by_risk,
             "flagged_messages": claim_results,
+            "claim_occurrences": claim_results,
         },
     }
 

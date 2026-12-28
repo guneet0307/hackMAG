@@ -21,11 +21,40 @@ export interface BackendAnalysisResponse {
   total_messages: number;
   explanation: string;
   disclaimer: string;
-  categories: unknown;
+  categories: Record<string, {
+    status?: string;
+    score?: number;
+    max_score?: number;
+    summary?: string;
+    evidence?: Record<string, unknown>;
+  }>;
   missing_categories: unknown;
   top_suspicious_senders: unknown;
   weights_used: unknown;
   thresholds_used: unknown;
+  analysis_messages?: Array<{
+    index: number;
+    timestamp?: string | null;
+    sender?: string;
+    message?: string;
+  }>;
+  semantic_analysis?: {
+    status?: string;
+    match_count?: number;
+    matches?: unknown[];
+  };
+  ml_analysis?: {
+    status?: string;
+    messages?: unknown[];
+  };
+  message_grades?: Array<Record<string, unknown>>;
+  normalized?: {
+    messages: ChatMessage[];
+    similarityGroups: SimilarityGroup[];
+    claims: InvestmentClaim[];
+    bursts: ActivityBurst[];
+    urls: SharedUrl[];
+  };
 }
 
 export type InvestigationResult = AnalysisResult | BackendAnalysisResponse;
@@ -67,6 +96,17 @@ export interface InvestmentClaim {
   senders: string[];
   example: string;
   risk: 'low' | 'medium' | 'high';
+  timestamps?: string[];
+  claimOccurrences?: Array<{
+    timestamp?: string;
+    categories: string[];
+  }>;
+  evidence?: Array<{
+    message: string;
+    sender: string;
+    timestamp?: string;
+    reasons?: string[];
+  }>;
 }
 
 export interface ActivityBurst {
@@ -112,7 +152,8 @@ export interface Finding {
   category: string;
   timestamp: string;
   evidence: string;
-  risk: 'low' | 'medium' | 'high';
+  risk: 'low' | 'medium' | 'high' | 'critical';
+  sender?: string;
 }
 
 export interface GraphNode {
